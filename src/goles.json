@@ -1198,7 +1198,7 @@
   {
     "id": 94,
     "nombre": "Luis Romo",
-    "dorsal": 8,
+    "dorsal": 7,
     "foto": "images/luisromo.jpg",
     "partido": "Guadalajara vs Pachuca",
     "estadio": "Akron",
@@ -1224,7 +1224,7 @@
   {
     "id": 96,
     "nombre": "Ángel Sepulveda",
-    "dorsal": 20,
+    "dorsal": 9,
     "foto": "images/angelsepulveda.jpg",
     "partido": "Guadalajara vs Pachuca",
     "estadio": "Akron",
