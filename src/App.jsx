@@ -2,44 +2,24 @@ import React, { useMemo, useState } from 'react';
 import GoalCard from './components/GoalCard';
 import FilterDropdown from './components/FilterDropdown';
 import golesData from './goles.json';
-import './App.css'; 
-
-const parseFecha = (fechaStr) => {
-  const [dia, mes, anio] = fechaStr.split('/');
-  return new Date(anio, mes - 1, dia); 
-};
-
-const parseMinuto = (minutoStr) => {
-  const str = String(minutoStr);
-  if (str.includes('+')) {
-    const [base, extra] = str.split('+');
-    return parseInt(base) + (parseInt(extra) / 100);
-  }
-  return parseInt(str);
-};
-
-const obtenerCarpetaTemporada = (fechaStr) => {
-  if (!fechaStr) return '';
-  const [dia, mes, anio] = fechaStr.split('/');
-  const mesNum = parseInt(mes, 10);
-  const anioNum = parseInt(anio, 10);
-  if (mesNum >= 7) return `${anioNum}${anioNum + 1}`; 
-  return `${anioNum - 1}${anioNum}`; 
-};
-
-const obtenerRutaFoto = (rutaOriginal, fechaStr, tipo) => {
-  if (tipo === 'AUTOGOL') return 'images/autogol.jpg';
-  if (!rutaOriginal || !fechaStr) return rutaOriginal;
-  const carpetaTemporada = obtenerCarpetaTemporada(fechaStr);
-  const nombreArchivo = rutaOriginal.split('/').pop();
-  return `images/${carpetaTemporada}/${nombreArchivo}`;
-};
+import {
+  parseFecha,
+  parseMinuto,
+  obtenerCarpetaTemporada,
+  obtenerRutaFoto,
+  rutaFotoJugador,
+  fotoFallback,
+  FOTO_DEFAULT,
+  rankingGoleadores,
+  rankingAsistidores,
+} from './utils';
+import './App.css';
 
 const generarMenuDinamico = (data) => {
   const seasonsMap = {};
 
   data.forEach(gol => {
-    const carpeta = obtenerCarpetaTemporada(gol.fecha); 
+    const carpeta = obtenerCarpetaTemporada(gol.fecha);
     const anioInicio = carpeta.substring(0, 4);
     const anioFin = carpeta.substring(4, 8);
 
@@ -48,15 +28,16 @@ const generarMenuDinamico = (data) => {
         label: `Temporada ${anioInicio}-${anioFin}`,
         value: `${carpeta}-ALL`,
         temporadaFolder: carpeta,
-        anioInicio: parseInt(anioInicio),
+        anioInicio: parseInt(anioInicio, 10),
         competitions: {}
       };
     }
 
-    const baseComp = gol.competencia; 
+    const baseComp = gol.competencia;
     const golDate = parseFecha(gol.fecha).getTime();
+    const comps = seasonsMap[carpeta].competitions;
 
-    if (!seasonsMap[carpeta].competitions[baseComp]) {
+    if (!comps[baseComp]) {
       let displayLabel = baseComp;
       if (baseComp.includes('Apertura')) {
         displayLabel = `Liga MX - Apertura ${anioInicio}`;
@@ -64,17 +45,15 @@ const generarMenuDinamico = (data) => {
         displayLabel = `Liga MX - Clausura ${anioFin}`;
       }
 
-      seasonsMap[carpeta].competitions[baseComp] = {
+      comps[baseComp] = {
         label: displayLabel,
-        value: `${carpeta}-${baseComp.replace(/[^a-zA-Z0-9]/g, '')}`, 
+        value: `${carpeta}-${baseComp.replace(/[^a-zA-Z0-9]/g, '')}`,
         temporadaFolder: carpeta,
-        keyword: baseComp, 
-        maxDate: golDate 
+        keyword: baseComp,
+        maxDate: golDate
       };
-    } else {
-      if (golDate > seasonsMap[carpeta].competitions[baseComp].maxDate) {
-        seasonsMap[carpeta].competitions[baseComp].maxDate = golDate;
-      }
+    } else if (golDate > comps[baseComp].maxDate) {
+      comps[baseComp].maxDate = golDate;
     }
   });
 
@@ -97,75 +76,67 @@ const generarMenuDinamico = (data) => {
 const opcionesMenuDinamicas = generarMenuDinamico(golesData);
 
 function App() {
-  const [filtroActual, setFiltroActual] = useState(opcionesMenuDinamicas[1] || opcionesMenuDinamicas[0]); 
+  const [filtroActual, setFiltroActual] = useState(opcionesMenuDinamicas[1] || opcionesMenuDinamicas[0]);
 
   const golesFiltrados = useMemo(() => {
     if (filtroActual.value === 'TODO') return [...golesData];
 
     return golesData.filter((gol) => {
-      const carpeta = obtenerCarpetaTemporada(gol.fecha);
-      const coincideTemporada = carpeta === filtroActual.temporadaFolder;
-      
+      const coincideTemporada = obtenerCarpetaTemporada(gol.fecha) === filtroActual.temporadaFolder;
       if (filtroActual.keyword) {
-        return coincideTemporada && gol.competencia === filtroActual.keyword; 
+        return coincideTemporada && gol.competencia === filtroActual.keyword;
       }
       return coincideTemporada;
     });
   }, [filtroActual]);
 
   const stats = useMemo(() => {
-    const conteoGoles = {};
-    const conteoAsistencias = {};
-    let fotoGoleador = 'images/default.jpg';
-    let fotoAsistidor = 'images/default.jpg';
+    // Rankings completos (ya con desempate). Quedan listos para el futuro "Top".
+    const goleadores = rankingGoleadores(golesFiltrados);
+    const asistidores = rankingAsistidores(golesFiltrados);
 
-    golesFiltrados.forEach(gol => {
-      if (gol.tipo !== 'AUTOGOL') {
-        conteoGoles[gol.nombre] = (conteoGoles[gol.nombre] || 0) + 1;
-      }
-      if (gol.asistio) {
-        conteoAsistencias[gol.asistio] = (conteoAsistencias[gol.asistio] || 0) + 1;
-      }
-    });
+    const topGoleador = goleadores[0];
+    const topAsistidor = asistidores[0];
 
-    const arrGoleadores = Object.entries(conteoGoles).sort((a, b) => b[1] - a[1]);
-    const arrAsistidores = Object.entries(conteoAsistencias).sort((a, b) => b[1] - a[1]);
+    // `ultimo` es su gol/asistencia más reciente dentro del filtro,
+    // así la foto sale de la carpeta de esa temporada.
+    const fotoGoleador = topGoleador
+      ? obtenerRutaFoto(topGoleador.ultimo.foto, topGoleador.ultimo.fecha)
+      : FOTO_DEFAULT;
 
-    const topGoleador = arrGoleadores[0] || ["N/A", 0];
-    const topAsistidor = arrAsistidores[0] || ["N/A", 0];
+    const fotoAsistidor = topAsistidor
+      ? rutaFotoJugador(topAsistidor.nombre, topAsistidor.ultimo.fecha, golesData)
+      : FOTO_DEFAULT;
 
-    if (topGoleador[0] !== "N/A") {
-      const registro = golesFiltrados.find(g => g.nombre === topGoleador[0]);
-      fotoGoleador = obtenerRutaFoto(registro.foto, registro.fecha, registro.tipo);
-    }
-    
-    if (topAsistidor[0] !== "N/A") {
-      const registro = golesData.find(g => g.nombre === topAsistidor[0]);
-      if (registro) fotoAsistidor = obtenerRutaFoto(registro.foto, registro.fecha, registro.tipo);
-    }
+    const nombreCompletoG = topGoleador?.nombre ?? 'N/A';
+    const nombreCompletoA = topAsistidor?.nombre ?? 'N/A';
 
     return {
       total: golesFiltrados.length,
-      goleador: { 
-        nombreCompleto: topGoleador[0],
-        nombre: topGoleador[0].split(' ').pop(), 
-        goles: topGoleador[1], 
-        foto: fotoGoleador 
+      rankingGoleadores: goleadores,
+      rankingAsistidores: asistidores,
+      goleador: {
+        nombreCompleto: nombreCompletoG,
+        nombre: nombreCompletoG.split(' ').pop(),
+        goles: topGoleador?.total ?? 0,
+        empatado: topGoleador?.empatado ?? false,
+        foto: fotoGoleador
       },
-      asistidor: { 
-        nombreCompleto: topAsistidor[0],
-        nombre: topAsistidor[0].split(' ').pop(), 
-        asistencias: topAsistidor[1], 
-        foto: fotoAsistidor 
+      asistidor: {
+        nombreCompleto: nombreCompletoA,
+        nombre: nombreCompletoA.split(' ').pop(),
+        asistencias: topAsistidor?.total ?? 0,
+        empatado: topAsistidor?.empatado ?? false,
+        foto: fotoAsistidor
       }
     };
   }, [golesFiltrados]);
 
   const partidosAgrupados = useMemo(() => {
     const golesOrdenados = [...golesFiltrados].sort((a, b) => {
-      const fechaA = parseFecha(a.fecha);
-      const fechaB = parseFecha(b.fecha);
-      if (fechaA.getTime() !== fechaB.getTime()) return fechaB - fechaA; 
+      const fechaA = parseFecha(a.fecha).getTime();
+      const fechaB = parseFecha(b.fecha).getTime();
+      if (fechaA !== fechaB) return fechaB - fechaA;
       return parseMinuto(b.minuto) - parseMinuto(a.minuto);
     });
 
@@ -188,20 +159,20 @@ function App() {
     });
 
     return grupos;
-  }, [golesFiltrados]); 
+  }, [golesFiltrados]);
 
   return (
-    <div className="App"> 
+    <div className="App">
       <header className="App-header">
         <h1>Historial de Goles</h1>
       </header>
 
       <div className="App-subheader">
         <div className="subheader-content">
-          
+
           <div className="subheader-filters">
-            <FilterDropdown 
-              opciones={opcionesMenuDinamicas} 
+            <FilterDropdown
+              opciones={opcionesMenuDinamicas}
               valorSeleccionado={filtroActual}
               onSeleccionar={(seleccion) => setFiltroActual(seleccion)}
             />
@@ -212,9 +183,15 @@ function App() {
           </div>
 
           <div className="subheader-stats">
-            
+
             <div className="stat-pill-circular with-tooltip" data-tooltip={stats.goleador.nombreCompleto}>
-              <img src={stats.goleador.foto} alt="Goleador" className="stat-photo-circle" />
+              <img
+                key={stats.goleador.foto}
+                src={stats.goleador.foto}
+                alt="Goleador"
+                className="stat-photo-circle"
+                onError={fotoFallback}
+              />
               <div className="stat-info">
                 <span className="label">Goleador</span>
                 <div className="name-val">
@@ -224,7 +201,13 @@ function App() {
             </div>
 
             <div className="stat-pill-circular with-tooltip" data-tooltip={stats.asistidor.nombreCompleto}>
-              <img src={stats.asistidor.foto} alt="Asistidor" className="stat-photo-circle" />
+              <img
+                key={stats.asistidor.foto}
+                src={stats.asistidor.foto}
+                alt="Asistidor"
+                className="stat-photo-circle"
+                onError={fotoFallback}
+              />
               <div className="stat-info">
                 <span className="label">Asistidor</span>
                 <div className="name-val">
